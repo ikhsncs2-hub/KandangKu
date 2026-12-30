@@ -1,0 +1,100 @@
+<!doctype html><html lang="id"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KandangKu</title>
+<style>
+body{margin:0;font:16px sans-serif;background:#eef1ec;color:#1d2a21;padding-bottom:30px}
+header{background:#24513a;color:#fff;padding:14px}
+header select{width:100%;margin-top:8px}
+nav{display:flex;position:sticky;top:0;background:#fff;border-bottom:1px solid #cdd5cc}
+nav button{flex:1;background:none;color:#1d2a21;border-radius:0;padding:12px 2px;font-size:14px}
+nav .on{border-bottom:4px solid #e2a323;font-weight:bold}
+main{padding:12px}
+input,select,textarea{box-sizing:border-box;width:100%;padding:10px;margin:3px 0 10px;border:1px solid #aab5aa;border-radius:6px;font:inherit;background:#fff;color:#1d2a21}
+button{background:#24513a;color:#fff;border:0;border-radius:6px;padding:11px 14px;font:inherit}
+table{width:100%;border-collapse:collapse;margin:10px 0;background:#fff}
+td{border-bottom:1px solid #dde3dc;padding:9px}td+td{text-align:right}
+.x{background:none;color:#a32d21;padding:2px 8px}
+</style>
+<header><b>KandangKu</b><select id="pilih"></select></header><nav id="nav"></nav><main id="m"></main>
+<script>
+const KEY='kandangku';
+let D={p:[],a:0},tab=0;
+try{D=JSON.parse(localStorage.getItem(KEY))||D}catch(e){}
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const hari=()=>{const d=new Date();d.setMinutes(d.getMinutes()-d.getTimezoneOffset());return d.toISOString().slice(0,10)};
+const rp=n=>'Rp'+Math.round(n).toLocaleString('id-ID');
+const f=(n,d=2)=>isFinite(n)?n.toLocaleString('id-ID',{maximumFractionDigits:d}):'-';
+const save=()=>localStorage.setItem(KEY,JSON.stringify(D));
+const T=['Ringkasan','Harian','Jadwal','Keuangan','Lainnya'];
+
+// [kunci, label, tipe, wajib]
+const F={
+ h:[['tgl','Tanggal','date',1],['pakan','Pakan terpakai (kg)','number'],['mati','Mati (ekor)','number'],['afkir','Afkir (ekor)','number'],['bobot','Bobot rata-rata (gram)','number'],['cat','Catatan / gejala sakit','text']],
+ s:[['tgl','Tanggal','date',1],['nama','Vaksin / obat / kegiatan','text',1]],
+ u:[['tgl','Tanggal','date',1],['jenis','Jenis',['Pengeluaran','Panen (penjualan ayam)','Pemasukan lain','Pakan masuk']],['ket','Keterangan','text'],['ekor','Ekor (jika panen)','number'],['kg','Berat total kg (panen / pakan masuk)','number'],['rp','Nilai (Rp)','number']],
+ p:[['nama','Nama periode / kandang','text',1],['tgl','Tanggal DOC masuk','date',1],['ekor','Jumlah DOC (ekor)','number',1],['kap','Kapasitas kandang (ekor)','number'],['rp','Total harga DOC (Rp)','number']]
+};
+const form=(k,btn)=>`<form data-k="${k}">`+F[k].map(([n,l,t,w])=>`<label>${l}`+(Array.isArray(t)?`<select name="${n}">${t.map(o=>`<option>${o}</option>`).join('')}</select>`:`<input name="${n}" type="${t}" ${t=='number'?'min="0" step="any" inputmode="decimal"':''} ${w?'required':''} ${t=='date'?`value="${hari()}"`:''}>`)+'</label>').join('')+`<button>${btn}</button></form>`;
+const tabel=rows=>rows.length?`<table>${rows.join('')}</table>`:'<p>Belum ada catatan.</p>';
+const baris=(k,i,a,b)=>`<tr><td>${a}<td>${b} <button class="x" data-del="${k},${i}" aria-label="Hapus">✕</button>`;
+const urut=a=>a.map((x,i)=>[x,i]).sort((a,b)=>b[0].tgl.localeCompare(a[0].tgl));
+
+function hitung(p){
+ const sum=(a,k)=>a.reduce((t,x)=>t+(+x[k]||0),0);
+ const jenis=j=>p.u.filter(x=>x.jenis.startsWith(j));
+ const panen=jenis('Panen'),mati=sum(p.h,'mati'),afkir=sum(p.h,'afkir'),jual=sum(panen,'ekor');
+ const hidup=p.ekor-mati-afkir-jual,pakan=sum(p.h,'pakan');
+ const bw=(urut(p.h).find(([x])=>+x.bobot)||[{bobot:0}])[0].bobot/1000;
+ const kg=sum(panen,'kg')+hidup*bw,ekorHasil=jual+hidup;
+ const akhir=hidup<=0&&panen.length?urut(panen)[0][0].tgl:hari();
+ const umur=Math.max(0,Math.round((new Date(akhir)-new Date(p.tgl))/864e5));
+ const fcr=kg?pakan/kg:NaN,daya=ekorHasil/p.ekor*100,rata=kg/ekorHasil;
+ const masuk=sum(panen,'rp')+sum(jenis('Pemasukan'),'rp');
+ const keluar=(+p.rp||0)+sum(jenis('Pengeluaran'),'rp')+sum(jenis('Pakan'),'rp');
+ return{hidup,mati,afkir,jual,pakan,stok:sum(jenis('Pakan'),'kg')-pakan,umur,bw,fcr,daya,ip:daya*rata/(fcr*umur)*100,masuk,keluar,laba:masuk-keluar};
+}
+
+function render(){
+ const p=D.p[D.a];
+ $('pilih').innerHTML=D.p.map((x,i)=>`<option value="${i}" ${i==D.a?'selected':''}>${esc(x.nama)}</option>`).join('');
+ $('pilih').hidden=!p;
+ $('nav').innerHTML=p?T.map((t,i)=>`<button data-tab="${i}" class="${i==tab?'on':''}">${t}</button>`).join(''):'';
+ let h='';
+ if(!p)h='<h3>Mulai periode pertama</h3>'+form('p','Buat periode')+pulih();
+ else if(tab==0){
+  const r=hitung(p),r2=(a,b)=>`<tr><td>${a}<td><b>${b}</b>`;
+  const due=p.s.filter(x=>!x.ok&&x.tgl<=hari());
+  h=(due.length?`<p><b>Jadwal jatuh tempo:</b> ${due.map(x=>esc(x.nama)).join(', ')}</p>`:'')+tabel([
+   r2('Umur',r.umur+' hari'),r2('Ayam hidup',f(r.hidup,0)+' ekor'),r2('Mati / afkir',`${r.mati} / ${r.afkir}`),r2('Kematian',f(r.mati/p.ekor*100)+' %'),
+   r2('Daya hidup',f(r.daya)+' %'),r2('Bobot terakhir',f(r.bw)+' kg'),r2('Total pakan',f(r.pakan)+' kg'),r2('Stok pakan',f(r.stok)+' kg'),
+   r2('FCR',f(r.fcr)),r2('Indeks performa (IP)',f(r.ip,0)),r2('Terpanen',r.jual+' ekor'),r2('Untung / rugi',rp(r.laba))])+
+   (p.kap?`<p>Isi kandang ${f(r.hidup/p.kap*100,0)} % dari kapasitas.</p>`:'');
+ }
+ else if(tab==1)h=form('h','Simpan catatan')+tabel(urut(p.h).map(([x,i])=>baris('h',i,`${x.tgl}<br><small>${esc(x.cat)}</small>`,`${+x.pakan||0} kg, mati ${+x.mati||0}, afkir ${+x.afkir||0}${+x.bobot?', '+x.bobot+' g':''}`)));
+ else if(tab==2)h=form('s','Tambah jadwal')+tabel(urut(p.s).reverse().map(([x,i])=>baris('s',i,`<input type="checkbox" style="width:auto" data-ok="${i}" ${x.ok?'checked':''}> ${esc(x.nama)}`,x.tgl)));
+ else if(tab==3){const r=hitung(p);h=`<p>Masuk ${rp(r.masuk)}<br>Keluar ${rp(r.keluar)}</p>`+form('u','Simpan transaksi')+tabel(urut(p.u).map(([x,i])=>baris('u',i,`${x.tgl}<br><small>${x.jenis}. ${esc(x.ket)}</small>`,rp(+x.rp||0))))}
+ else h='<h3>Periode baru</h3>'+form('p','Buat periode')+'<h3>Cadangan data</h3><textarea id="cad" rows="4" readonly></textarea><button id="salin">Tampilkan cadangan</button>'+pulih()+'<h3>Hapus</h3><button id="hapus">Hapus periode ini</button>';
+ $('m').innerHTML=h;
+}
+function pulih(){return '<h3>Pulihkan data</h3><textarea id="imp" rows="3" placeholder="Tempel teks cadangan di sini"></textarea><button id="pulihkan">Pulihkan</button>'}
+
+document.addEventListener('submit',e=>{
+ e.preventDefault();const k=e.target.dataset.k,v=Object.fromEntries(new FormData(e.target));
+ if(k=='p'){if(!(+v.ekor>0))return alert('Jumlah DOC harus lebih dari 0');D.a=D.p.push({...v,ekor:+v.ekor,h:[],s:[],u:[]})-1;tab=0}
+ else D.p[D.a][k].push(v);
+ save();render();
+});
+document.addEventListener('change',e=>{
+ if(e.target.id=='pilih'){D.a=+e.target.value;save();render()}
+ if(e.target.dataset.ok){D.p[D.a].s[e.target.dataset.ok].ok=e.target.checked;save()}
+});
+document.addEventListener('click',e=>{
+ const t=e.target;
+ if(t.dataset.tab){tab=+t.dataset.tab;render()}
+ if(t.dataset.del&&confirm('Hapus catatan ini?')){const[k,i]=t.dataset.del.split(',');D.p[D.a][k].splice(i,1);save();render()}
+ if(t.id=='salin'){$('cad').value=JSON.stringify(D);$('cad').select();document.execCommand('copy')}
+ if(t.id=='pulihkan'){try{const n=JSON.parse($('imp').value);n.p.forEach(p=>{p.h.length;p.s.length;p.u.length});if(confirm('Ganti semua data dengan cadangan ini?')){D=n;save();tab=0;render()}}catch(x){alert('Teks cadangan tidak valid')}}
+ if(t.id=='hapus'&&confirm('Hapus periode beserta semua catatannya?')){D.p.splice(D.a,1);D.a=0;tab=0;save();render()}
+});
+render();
+</script>
